@@ -39,6 +39,8 @@ All domain logic resides in seven isolated subpackages under `src/dune_rally_tra
 
 `bogdown_drift_gate` computes sector attention weights by subtracting the maximum sector logit prior to exponentiation and clamping extreme negative exponents, preventing overflow or zero-denominator underflow on extreme scores. Shards whose normalized deviation exceeds `max_outlier_z` or whose mean score drops below `quarantine_score_floor` are quarantined from the active board.
 
+On top of shard-level health, a candidate-level bogdown screen isolates individual high-PSI sinking-risk setups without halting the whole batch: any scored candidate whose absolute flotation ratio falls below `candidate_flotation_floor`, or whose flotation z-score drops below `-candidate_bogdown_z`, is quarantined from the board and from the gradient step. The screen is bounded by `floor(max_quarantine_ratio x surviving_candidates)` taken worst-first by `(flotation_raw, candidate_key)`, so a bad batch can never drain the candidate pool or stop the convoy, and the verdict is deterministic across single, micro, sharded, and whole-batch executions. Quarantined candidate keys are folded into the board digest and returned as per-candidate evidence records; the set is fenced and cleared by `fence_and_reset` on rollback.
+
 ### 3.6 SQLite WAL Checkpoint Ledger & Atomic Multi-Module Rollback
 
 `rally_ckpt_store` stores committed epochs (`rally_versions`), batch commits (`traction_commits`), and late setup revocations (`revoked_setups`) inside `BEGIN IMMEDIATE` transactions. Optimistic version checks reject stale writers; duplicate `batch_key` submissions replay idempotently if `payload_hash` matches and fail with a conflict status if `payload_hash` differs.

@@ -14,6 +14,8 @@ class DriftPolicy:
     softmax_temperature: str = "1.0"
     quarantine_score_floor: str = "-50.0"
     max_quarantine_ratio: str = "0.5"
+    candidate_bogdown_z: str = "3.00"
+    candidate_flotation_floor: str = "4.0"
 
     def validate(self) -> None:
         """Ensure drift and quarantine thresholds are valid."""
@@ -26,6 +28,9 @@ class DriftPolicy:
         ratio = float(self.max_quarantine_ratio)
         if not (0.0 <= ratio <= 1.0):
             raise ValueError("max_quarantine_ratio must be in [0, 1]")
+        if float(self.candidate_bogdown_z) <= 0.0:
+            raise ValueError("candidate_bogdown_z must be positive")
+        float(self.candidate_flotation_floor)
 
 
 @dataclass(frozen=True)
@@ -51,6 +56,21 @@ class ShardHealthStatus:
 
 
 @dataclass(frozen=True)
+class CandidateQuarantineRecord:
+    """Per-candidate bogdown screen verdict kept as audit evidence."""
+
+    candidate_key: str
+    stage_sector: str
+    kit_sku: str
+    req_seq: int
+    shard_id: int
+    flotation_raw: str
+    z_flotation: str
+    score: str
+    reason: str
+
+
+@dataclass(frozen=True)
 class DriftGateDecision:
     """Consolidated drift, softmax weighting, and shard quarantine verdict."""
 
@@ -61,4 +81,10 @@ class DriftGateDecision:
     sector_weights: tuple[SectorAttentionWeight, ...] = field(default_factory=tuple)
     shard_statuses: tuple[ShardHealthStatus, ...] = field(default_factory=tuple)
     quarantined_shards: tuple[int, ...] = field(default_factory=tuple)
+    quarantined_candidates: tuple[CandidateQuarantineRecord, ...] = field(default_factory=tuple)
     gate_digest: str = ""
+
+    @property
+    def quarantined_candidate_keys(self) -> tuple[str, ...]:
+        """Return quarantined candidate keys in canonical sorted order."""
+        return tuple(sorted(rec.candidate_key for rec in self.quarantined_candidates))

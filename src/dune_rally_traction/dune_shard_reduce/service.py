@@ -119,10 +119,12 @@ class DuneShardReduceService:
         weights: RankingWeights,
         quarantined_shards: AbstractSet[int] | None = None,
         revoked_keys: AbstractSet[str] | None = None,
+        quarantined_keys: AbstractSet[str] | None = None,
     ) -> GlobalRankBoard:
         """Merge shard reduction nodes into a canonical batch-invariant Top-K board."""
         quarantined = frozenset(int(s) for s in (quarantined_shards or ()))
         revoked = frozenset(revoked_keys or ())
+        screened = frozenset(quarantined_keys or ())
         active_shard_ids: list[int] = []
         collected: dict[str, KitRankEntry] = {}
 
@@ -132,17 +134,21 @@ class DuneShardReduceService:
             if node.item_count > 0:
                 active_shard_ids.append(node.shard_id)
             for entry in node.entries:
-                if entry.candidate_key not in revoked:
+                if entry.candidate_key not in revoked and entry.candidate_key not in screened:
                     collected[entry.candidate_key] = entry
 
         canonical_entries = sorted(collected.values(), key=lambda e: e.canonical_tuple())
         if not canonical_entries:
-            seed = f"v={weights.version_epoch}|empty|q={sorted(quarantined)}|r={sorted(revoked)}"
+            seed = (
+                f"v={weights.version_epoch}|empty|q={sorted(quarantined)}|"
+                f"r={sorted(revoked)}|k={sorted(screened)}"
+            )
             return GlobalRankBoard(
                 version_epoch=weights.version_epoch, total_scored=0,
                 active_shards=tuple(sorted(active_shard_ids)),
                 quarantined_shards=tuple(sorted(quarantined)),
                 revoked_keys=tuple(sorted(revoked)),
+                quarantined_keys=tuple(sorted(screened)),
                 board_digest=hashlib.sha256(seed.encode()).hexdigest()[:24],
             )
         with localcontext() as ctx:
@@ -156,7 +162,8 @@ class DuneShardReduceService:
         hasher = hashlib.sha256()
         hasher.update(
             f"v={weights.version_epoch}|n={len(ranked_all)}|sum={_fmt_dec(total_score)}|"
-            f"mean={_fmt_dec(mean_score)}|res={_fmt_dec(total_residual)}\n".encode()
+            f"mean={_fmt_dec(mean_score)}|res={_fmt_dec(total_residual)}|"
+            f"q={sorted(quarantined)}|k={sorted(screened)}\n".encode()
         )
         for entry in ranked_all:
             hasher.update(f"{entry.rank}|{entry.candidate_key}|{entry.score}|{entry.residual}\n".encode())
@@ -165,6 +172,7 @@ class DuneShardReduceService:
             active_shards=tuple(sorted(active_shard_ids)),
             quarantined_shards=tuple(sorted(quarantined)),
             revoked_keys=tuple(sorted(revoked)),
+            quarantined_keys=tuple(sorted(screened)),
             total_score_sum=_fmt_dec(total_score), mean_score=_fmt_dec(mean_score),
             total_residual_sum=_fmt_dec(total_residual),
             top_k_entries=top_k_entries, all_entries=ranked_all,
@@ -177,6 +185,7 @@ class DuneShardReduceService:
         weights: RankingWeights,
         quarantined_shards: AbstractSet[int] | None = None,
         revoked_keys: AbstractSet[str] | None = None,
+        quarantined_keys: AbstractSet[str] | None = None,
     ) -> tuple[tuple[ShardReductionNode, ...], GlobalRankBoard]:
         """Group candidates by shard, reduce each shard, and return global board."""
         by_shard: dict[int, list[NormalizedCandidate]] = {}
@@ -187,7 +196,8 @@ class DuneShardReduceService:
             for sid, items in sorted(by_shard.items())
         )
         board = self.merge_shard_nodes(
-            nodes, weights=weights, quarantined_shards=quarantined_shards, revoked_keys=revoked_keys
+            nodes, weights=weights, quarantined_shards=quarantined_shards,
+            revoked_keys=revoked_keys, quarantined_keys=quarantined_keys,
         )
         return nodes, board
 
@@ -214,4 +224,5 @@ class DuneShardReduceService:
         return self.merge_shard_nodes(
             rebuilt_nodes, weights=weights,
             quarantined_shards=set(board.quarantined_shards), revoked_keys=merged_revoked,
+            quarantined_keys=set(board.quarantined_keys),
         )

@@ -31,6 +31,17 @@ Across all six execution modes (`single`, `micro`, `full`, `shuffled`, `sharded`
 3. Ordered `top_k_entries` SKU lists MUST match identically, including tie-broken items.
 4. Accumulated ranking gradients and updated `RankingWeights` MUST match identically.
 5. Shifting all sector inputs by a large constant offset (e.g., `+1e9`) MUST preserve standardized z-scores to high decimal accuracy without catastrophic cancellation.
+6. The candidate-level bogdown screen (Section 2.1) MUST produce identical quarantine sets and board digests for sharded and whole-batch executions, including under large sand-temperature offsets and batch-wide constant axle load.
+
+### 2.1 Candidate-Level Bogdown Screen
+
+`bogdown_drift_gate` screens every scored candidate that survives shard quarantine and revocation:
+
+- Quarantine when `flotation_raw < candidate_flotation_floor` (absolute physical sinking risk; default `4.0`).
+- Quarantine when `z_flotation <= -candidate_bogdown_z` (directional statistical outlier; default `3.00`, below the shard-level `max_outlier_z` so fine-grained screening pre-empts whole-shard quarantine).
+- The number of quarantined candidates per batch is capped at `floor(max_quarantine_ratio * surviving_candidates)`, taken worst-first by `(flotation_raw, candidate_key)`; the screen therefore never empties the board.
+
+Quarantined candidates are excluded from `GlobalRankBoard` and from gradient staging (so they cannot move `RankingWeights`), recorded in `GlobalRankBoard.quarantined_keys`, folded into `board_digest` and `gate_digest`, and returned as `CandidateQuarantineRecord` evidence in rank/state responses. The set is cleared by `fence_and_reset` on rollback.
 
 ## 3. Ledger & HTTP Contract
 

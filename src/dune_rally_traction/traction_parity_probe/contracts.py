@@ -42,6 +42,7 @@ class FaultReplayReport:
     rollback_fencing_ok: bool
     conflict_guard_ok: bool
     quarantine_ok: bool
+    bogdown_screen_ok: bool = False
     details: dict[str, str] = field(default_factory=dict)
 
 

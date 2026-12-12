@@ -80,6 +80,7 @@ class GlobalRankBoard:
     active_shards: tuple[int, ...] = field(default_factory=tuple)
     quarantined_shards: tuple[int, ...] = field(default_factory=tuple)
     revoked_keys: tuple[str, ...] = field(default_factory=tuple)
+    quarantined_keys: tuple[str, ...] = field(default_factory=tuple)
     total_score_sum: str = "0"
     mean_score: str = "0"
     total_residual_sum: str = "0"

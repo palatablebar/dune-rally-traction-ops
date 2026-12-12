@@ -68,6 +68,8 @@ class DuneRallyPipeline:
             softmax_temperature=str(dc.get("softmax_temperature", "1.0")),
             quarantine_score_floor=str(dc.get("quarantine_score_floor", "-50.0")),
             max_quarantine_ratio=str(dc.get("max_quarantine_ratio", "0.5")),
+            candidate_bogdown_z=str(dc.get("candidate_bogdown_z", "3.00")),
+            candidate_flotation_floor=str(dc.get("candidate_flotation_floor", "4.0")),
         )
         self._store = RallyCkptStoreService(db_path=db_path)
         self._store.ensure_genesis(json.dumps(init_w.to_dict(), sort_keys=True), "{}", "genesis")
@@ -78,7 +80,9 @@ class DuneRallyPipeline:
         self._stepper = TractionRankStepService(initial_weights=restored_w, config=self._step_config)
         self._drift = BogdownDriftGateService(policy=self._drift_policy, version_epoch=active.version_epoch)
         self._drift.fence_and_reset(active.version_epoch, json.loads(active.baseline_json))
-        self._probe = TractionParityProbeService(self._intake.policy, restored_w, self._step_config)
+        self._probe = TractionParityProbeService(
+            self._intake.policy, restored_w, self._step_config, drift_policy=self._drift_policy
+        )
 
     def close(self) -> None:
         self._store.close()
@@ -114,7 +118,8 @@ class DuneRallyPipeline:
         nodes, _ = self._reducer.reduce_all(norm_snap.normalized, w_before, revoked_keys=revoked)
         drift_dec = self._drift.evaluate(active_ver, norm_snap.sector_stats, norm_snap.normalized, nodes)
         board = self._reducer.merge_shard_nodes(
-            nodes, w_before, quarantined_shards=set(drift_dec.quarantined_shards), revoked_keys=revoked
+            nodes, w_before, quarantined_shards=set(drift_dec.quarantined_shards),
+            revoked_keys=revoked, quarantined_keys=set(drift_dec.quarantined_candidate_keys),
         )
 
         temp_step = TractionRankStepService(w_before, self._step_config)
@@ -160,11 +165,13 @@ class DuneRallyPipeline:
                 "version_epoch": board.version_epoch, "total_scored": board.total_scored,
                 "total_score_sum": board.total_score_sum, "mean_score": board.mean_score,
                 "board_digest": board.board_digest, "quarantined_shards": list(board.quarantined_shards),
+                "quarantined_keys": list(board.quarantined_keys),
                 "top_k": [asdict(e) for e in board.top_k_entries],
             },
             "drift": {
                 "drift_detected": drift_dec.drift_detected, "drift_magnitude": drift_dec.drift_magnitude,
                 "quarantined_shards": list(drift_dec.quarantined_shards),
+                "quarantined_candidates": [asdict(rec) for rec in drift_dec.quarantined_candidates],
                 "sector_weights": [asdict(w) for w in drift_dec.sector_weights],
                 "gate_digest": drift_dec.gate_digest,
             },
@@ -205,6 +212,7 @@ class DuneRallyPipeline:
             "weights": self._stepper.current_weights.to_dict(),
             "staged_gradients": self._stepper.staged_count,
             "quarantined_shards": list(self._drift.quarantined_shards),
+            "quarantined_candidates": [asdict(rec) for rec in self._drift.quarantined_candidates],
             "baseline_sector_means": self._drift.baseline_sector_means,
             "revoked_keys": list(self._store.list_revoked_keys()),
             "recent_commits": [asdict(c) for c in self._store.list_commits(limit=10)],

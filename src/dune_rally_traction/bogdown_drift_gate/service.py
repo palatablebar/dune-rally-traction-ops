@@ -7,6 +7,7 @@ import hashlib
 from typing import Mapping, Sequence
 
 from dune_rally_traction.bogdown_drift_gate.contracts import (
+    CandidateQuarantineRecord,
     DriftGateDecision,
     DriftPolicy,
     SectorAttentionWeight,
@@ -79,6 +80,7 @@ class BogdownDriftGateService:
         self._active_version = int(version_epoch)
         self._baseline_sector_means: dict[str, str] = {}
         self._quarantined_shards: set[int] = set()
+        self._quarantined_candidates: dict[str, CandidateQuarantineRecord] = {}
         self._last_decision: DriftGateDecision | None = None
 
     @property
@@ -97,6 +99,18 @@ class BogdownDriftGateService:
         return tuple(sorted(self._quarantined_shards))
 
     @property
+    def quarantined_candidates(self) -> tuple[CandidateQuarantineRecord, ...]:
+        """Return currently quarantined candidate records in canonical key order."""
+        return tuple(
+            self._quarantined_candidates[k] for k in sorted(self._quarantined_candidates)
+        )
+
+    @property
+    def quarantined_candidate_keys(self) -> tuple[str, ...]:
+        """Return currently quarantined candidate keys in canonical sorted order."""
+        return tuple(sorted(self._quarantined_candidates))
+
+    @property
     def last_decision(self) -> DriftGateDecision | None:
         """Return most recent drift gate decision."""
         return self._last_decision
@@ -112,6 +126,7 @@ class BogdownDriftGateService:
             str(k): str(v) for k, v in (restored_baseline_means or {}).items()
         }
         self._quarantined_shards.clear()
+        self._quarantined_candidates.clear()
         self._last_decision = None
 
     def commit_baseline(
@@ -222,10 +237,14 @@ class BogdownDriftGateService:
                 )
 
             self._quarantined_shards = set(newly_quarantined)
+            flotation_by_key = {c.candidate_key: c.flotation_raw for c in normalized_candidates}
+            quarantined_candidates = self._screen_candidates(shard_nodes, flotation_by_key)
             drift_detected = len(drifted_sectors) > 0
             digest_seed = (
                 f"v={self._active_version}|drift={drift_detected}|mag={_fmt_out(max_drift)}|"
-                f"q={sorted(self._quarantined_shards)}|w={[(w.stage_sector, w.shifted_weight) for w in sector_weights]}"
+                f"q={sorted(self._quarantined_shards)}|"
+                f"k={sorted(rec.candidate_key for rec in quarantined_candidates)}|"
+                f"w={[(w.stage_sector, w.shifted_weight) for w in sector_weights]}"
             )
             decision = DriftGateDecision(
                 version_epoch=self._active_version,
@@ -235,7 +254,64 @@ class BogdownDriftGateService:
                 sector_weights=sector_weights,
                 shard_statuses=tuple(statuses),
                 quarantined_shards=tuple(sorted(self._quarantined_shards)),
+                quarantined_candidates=quarantined_candidates,
                 gate_digest=hashlib.sha256(digest_seed.encode("utf-8")).hexdigest()[:24],
             )
             self._last_decision = decision
             return decision
+
+    def _screen_candidates(
+        self,
+        shard_nodes: Sequence[ShardReductionNode],
+        flotation_by_key: Mapping[str, str],
+    ) -> tuple[CandidateQuarantineRecord, ...]:
+        """Quarantine high-PSI bogdown-risk candidates one by one, ratio-capped.
+
+        Only scored entries surviving shard quarantine and revocation are
+        screened. A candidate breaches the screen when its absolute flotation
+        ratio drops below ``candidate_flotation_floor`` (physical sinking
+        risk in soft sand) or its flotation z-score falls below
+        ``-candidate_bogdown_z`` (statistical outlier versus its sector). The
+        number of quarantined candidates is capped at
+        ``floor(max_quarantine_ratio * surviving_candidates)`` so the screen
+        can never drain the candidate pool or halt the whole batch; offenders
+        are taken worst-first by ``(flotation_raw, candidate_key)`` so the
+        verdict is deterministic and invariant to batch slicing or sharding.
+        """
+        flotation_floor = Decimal(self._policy.candidate_flotation_floor)
+        bogdown_z = Decimal(self._policy.candidate_bogdown_z)
+        ratio = Decimal(self._policy.max_quarantine_ratio)
+
+        surviving_total = 0
+        offenders: list[CandidateQuarantineRecord] = []
+        for node in sorted(shard_nodes, key=lambda n: n.shard_id):
+            if node.shard_id in self._quarantined_shards or node.item_count <= 0:
+                continue
+            surviving_total += node.item_count
+            for entry in node.entries:
+                flotation_raw = flotation_by_key.get(entry.candidate_key, "0")
+                reason = ""
+                if Decimal(flotation_raw) < flotation_floor:
+                    reason = "bogdown_flotation_floor"
+                elif Decimal(entry.z_flotation) <= -bogdown_z:
+                    reason = "bogdown_low_flotation_z"
+                if reason:
+                    offenders.append(
+                        CandidateQuarantineRecord(
+                            candidate_key=entry.candidate_key,
+                            stage_sector=entry.stage_sector,
+                            kit_sku=entry.kit_sku,
+                            req_seq=entry.req_seq,
+                            shard_id=entry.shard_id,
+                            flotation_raw=flotation_raw,
+                            z_flotation=entry.z_flotation,
+                            score=entry.score,
+                            reason=reason,
+                        )
+                    )
+
+        cap = int(Decimal(surviving_total) * ratio)
+        offenders.sort(key=lambda rec: (Decimal(rec.flotation_raw), rec.candidate_key))
+        kept = tuple(offenders[: max(0, cap)])
+        self._quarantined_candidates = {rec.candidate_key: rec for rec in kept}
+        return tuple(sorted(kept, key=lambda rec: rec.candidate_key))
