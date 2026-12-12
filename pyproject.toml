@@ -1,0 +1,14 @@
+[build-system]
+requires = []
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dune-rally-traction"
+version = "0.1.0"
+description = "Batch-invariant micro-batch ranking and sharded traction kit selection engine for desert rally extrication."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+dune-rally-traction = "dune_rally_traction.cli:main"

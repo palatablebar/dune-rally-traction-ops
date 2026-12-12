@@ -1,0 +1,34 @@
+{
+  "intake": {
+    "stage_brief_cutoff_ts": 1735689600,
+    "shard_count": 4,
+    "min_psi": 6.0,
+    "max_psi": 42.0,
+    "max_axle_load_kg": 4500.0
+  },
+  "ranking": {
+    "w_flotation": "0.62",
+    "w_slip": "0.38",
+    "w_bias": "0.10",
+    "top_k": 5
+  },
+  "step": {
+    "huber_delta": "1.25",
+    "base_lr": "0.08",
+    "decay_rate": "0.05",
+    "max_grad_norm": "2.0",
+    "min_batch_items": 1
+  },
+  "drift": {
+    "max_slip_shift": "2.25",
+    "max_outlier_z": "4.50",
+    "softmax_temperature": "1.0",
+    "quarantine_score_floor": "-50.0",
+    "max_quarantine_ratio": "0.5"
+  },
+  "server": {
+    "host": "127.0.0.1",
+    "port": 8000,
+    "db_path": ":memory:"
+  }
+}

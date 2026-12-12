@@ -1,0 +1,10 @@
+services:
+  app:
+    build: .
+    ports:
+      - "18591:8000"
+    environment:
+      PYTHONPATH: /app/src
+      PYTHONUNBUFFERED: "1"
+      DUNE_RALLY_DB: /tmp/dune_rally_ledger.sqlite3
+    restart: unless-stopped
